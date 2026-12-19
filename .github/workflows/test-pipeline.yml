@@ -158,6 +158,11 @@ jobs:
           [ $fits_code -eq 0 ] || [ $fits_code -eq 2 ] || exit $fits_code
           mkdir -p "$GITHUB_WORKSPACE/package"
           cp -a "$hmod" "$GITHUB_WORKSPACE/package/$MOD_ID.hmod"
+          if [ -f "$GITHUB_WORKSPACE/tools/notice.py" ] && [ -f "$GITHUB_WORKSPACE/LICENSE" ]; then
+            ( cd "$GITHUB_WORKSPACE" && python3 tools/notice.py "package/$MOD_ID.hmod" ) | tee -a "$RUNNER_TEMP/package-check.log"
+            cargo horizon-mod check "$GITHUB_WORKSPACE/package/$MOD_ID.hmod" >> "$RUNNER_TEMP/package-check.log" 2>&1
+            echo "NOTICED_CHECK_EXIT:$?" | tee -a "$RUNNER_TEMP/package-check.log"
+          fi
           size=$(stat -c %s "$GITHUB_WORKSPACE/package/$MOD_ID.hmod")
           sha=$(sha256sum "$GITHUB_WORKSPACE/package/$MOD_ID.hmod" | cut -d' ' -f1)
           {
@@ -455,6 +460,24 @@ jobs:
           echo "EXIT:$code"
           if [ $code -eq 0 ]; then echo "::error::SELFTEST=1 run PASSED — the inverted assertion did not fail (exit 0); the harness is not fail-capable under SELFTEST or does not honor the env"; exit 1; fi
           echo "SELFTEST inverted leg failed as required (EXIT:$code)"
+      - name: "NO_SPAWNS counterfactual leg (must PASS: no magma group and no wither group without the carried table)"
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set +e
+          env GAME="$E2E_ROOT/exports/$MOD_ID/horizon-client" \
+              CTL="$E2E_ROOT/exports/$MOD_ID/horizon-ctl" \
+              CONTROL_GAME="$E2E_ROOT/exports/control/horizon-client" \
+              RES="$RES_DIR" HORIZON_RES="$RES_DIR" \
+              E2E_TMP="$E2E_ROOT/scratch" \
+              SOCK="$E2E_ROOT/scratch/$MOD_ID-e2e.sock" GSOCK="$E2E_ROOT/scratch/$MOD_ID-e2e-guest.sock" \
+              SHOT_DIR="$PWD/e2e-shots" LOG="$RUNNER_TEMP/e2e-nospawns-transcript.log" \
+              NO_SPAWNS=1 \
+              timeout 3600 bash tools/e2e.sh > "$RUNNER_TEMP/e2e-nospawns.log" 2>&1
+          code=$?
+          tail -n 40 "$RUNNER_TEMP/e2e-nospawns-transcript.log" 2>/dev/null || tail -n 40 "$RUNNER_TEMP/e2e-nospawns.log"
+          echo "EXIT:$code"
+          exit $code
       - name: Upload e2e logs (text only; no Mojang-derived files ever)
         if: always()
         uses: actions/upload-artifact@v4
