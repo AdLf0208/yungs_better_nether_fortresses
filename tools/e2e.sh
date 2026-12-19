@@ -772,10 +772,11 @@ tp_readback() { # x y z -> 0 when the player cell reads back
 # size of the players' union square (`collect` returns `union.len()`, so 289
 # for one player), while only the loaded ticking chunks of that union become
 # candidates (`spawning_chunks`, natural_spawning.rs:1527-1538). Measured
-# 2026-12-19 (run 50416607754): loading all 289 chunks raised the cap census
-# from 9 to 9 - the cap was never the limiter - so the calls were removed and
-# the function is kept for a future harness that wants the full candidate
-# square. One /forceload command takes at most 256 chunks
+# 2026-12-19: run 50414916341 (no square) and run 50416607754 (square) both
+# census 9 at window 1, so the cap bound is not what starves the sample; the
+# square stays because run 50418022982 sampled the carried magma entry's
+# count-4 group with it, and a reproduction keeps the configuration identical.
+# One /forceload command takes at most 256 chunks
 # (horizon-gameplay/src/commands/forceload.rs:113), so the 17-column square is
 # added in two. A measurement manipulation, like the spawner wipe.
 forceload_cap_square() { # x z
@@ -829,6 +830,7 @@ PZ=$(echo "$INSIDE_POS" | jq -r '.[2] | floor')
 echo "player cell: $PX $PY $PZ"
 ctl command "forceload add $((PX - 32)) $((PZ - 32)) $((PX + 32)) $((PZ + 32))" >/dev/null
 ctl wait 10 >/dev/null
+forceload_cap_square "$PX" "$PZ"
 # The biome at the player is the spawn list natural spawning falls back to
 # whenever no structure override holds the attempt position. Probe each Nether
 # biome with the read-only `execute if biome` predicate and print the one that
@@ -891,19 +893,15 @@ echo "blaze kill after the spawner wipe -> $(ctl command "execute in $DIM run ki
 # the jigsaw pieces extend below it, so a floor below the roof is far more
 # likely to sit inside a piece than one carved above it.
 say "spawn chamber: carve an in-piece room around the player"
-# The air column is deep on purpose: a start is rejected outright when its
-# block is a redstone conductor (`spawn_category_for_position`,
-# spawn_selection.rs:1352), and the y is drawn uniformly over the whole
-# column, so a 44-level air room turns ~34% of starts into live attempts
-# instead of the 13% a 17-level room gives. The bottom stays above the
-# Nether's lava sea (y=31).
-CARVE_AIR=$(ctl command "execute in $DIM run fill $((PX - 20)) $((PY - 41)) $((PZ - 20)) $((PX + 20)) $((PY + 2)) $((PZ + 20)) minecraft:air" | chat)
-echo "fill air $((PX - 20)) $((PY - 41)) $((PZ - 20)) .. $((PX + 20)) $((PY + 2)) $((PZ + 20)) -> $CARVE_AIR"
-# Eleven floor levels four apart (three blocks of headroom each): a spawn
-# attempt needs its y exactly one above a floor, and the y draw is uniform over
-# the whole column, so each extra level adds another share of attempts that can
-# land on a valid in-piece floor.
-for fy in $((PY - 1)) $((PY - 5)) $((PY - 9)) $((PY - 13)) $((PY - 17)) $((PY - 21)) $((PY - 25)) $((PY - 29)) $((PY - 33)) $((PY - 37)) $((PY - 41)); do
+# Four floor levels four apart (three blocks of headroom each): a spawn attempt
+# needs its y exactly one above a floor, and the y draw is uniform over the
+# whole column, so each extra level adds another share of attempts that can
+# land on a valid in-piece floor. Deeper floors were measured WORSE (run
+# 50422071910: census max 0 over 30 windows): below the jigsaw pieces the
+# carried table no longer applies, so extra floors dilute the in-piece share.
+CARVE_AIR=$(ctl command "execute in $DIM run fill $((PX - 20)) $((PY - 14)) $((PZ - 20)) $((PX + 20)) $((PY + 2)) $((PZ + 20)) minecraft:air" | chat)
+echo "fill air $((PX - 20)) $((PY - 14)) $((PZ - 20)) .. $((PX + 20)) $((PY + 2)) $((PZ + 20)) -> $CARVE_AIR"
+for fy in $((PY - 1)) $((PY - 5)) $((PY - 9)) $((PY - 13)); do
     CARVE_FLOOR=$(ctl command "execute in $DIM run fill $((PX - 20)) $fy $((PZ - 20)) $((PX + 20)) $fy $((PZ + 20)) minecraft:nether_bricks" | chat)
     echo "fill floor y=$fy -> $CARVE_FLOOR"
 done
@@ -1144,11 +1142,12 @@ else
         echo "vanilla-fortress control: player cell $VX $VY $VZ"
         ctl command "forceload add $((VX - 32)) $((VZ - 32)) $((VX + 32)) $((VZ + 32))" >/dev/null
         ctl wait 10 >/dev/null
+        forceload_cap_square "$VX" "$VZ"
         wipe_spawners_around "$VX" "$VY" "$VZ"
         echo "vanilla spawners wiped: $SPAWNERS_WIPED"
         echo "vanilla blaze kill -> $(ctl command "execute in $DIM run kill @e[type=minecraft:blaze]" | chat)"
-        ctl command "execute in $DIM run fill $((VX - 20)) $((VY - 41)) $((VZ - 20)) $((VX + 20)) $((VY + 2)) $((VZ + 20)) minecraft:air" >/dev/null
-        for fy in $((VY - 1)) $((VY - 5)) $((VY - 9)) $((VY - 13)) $((VY - 17)) $((VY - 21)) $((VY - 25)) $((VY - 29)) $((VY - 33)) $((VY - 37)) $((VY - 41)); do
+        ctl command "execute in $DIM run fill $((VX - 20)) $((VY - 14)) $((VZ - 20)) $((VX + 20)) $((VY + 2)) $((VZ + 20)) minecraft:air" >/dev/null
+        for fy in $((VY - 1)) $((VY - 5)) $((VY - 9)) $((VY - 13)); do
             ctl command "execute in $DIM run fill $((VX - 20)) $fy $((VZ - 20)) $((VX + 20)) $fy $((VZ + 20)) minecraft:nether_bricks" >/dev/null
         done
         ctl wait 5 >/dev/null
