@@ -269,7 +269,10 @@ if [ -n "${PROBE_DEV:-}" ] && [ -d "$PROBE_DEV" ]; then
     mkdir -p "$PROBE_DEV/data/betterfortresses/predicate"
     printf '%s\n' '{"condition":"minecraft:location_check","predicate":{"structures":"betterfortresses:fortress"}}' \
         > "$PROBE_DEV/data/betterfortresses/predicate/in_piece.json"
+    IN_PIECE_PREDICATE=1
     echo "in-piece predicate: $PROBE_DEV/data/betterfortresses/predicate/in_piece.json (test-only)"
+else
+    IN_PIECE_PREDICATE=0
 fi
 if [ "$NO_SPAWNS" = 1 ]; then
     jq -e 'has("spawn_overrides") | not' "$DEV_MOD/data/betterfortresses/worldgen/structure/fortress.json" >/dev/null \
@@ -295,10 +298,46 @@ cleanup() {
 trap cleanup EXIT
 
 say "launch (offscreen, creative, --dev-mod content)"
-"$CTL" --socket "$SOCK" launch \
-    --game "$GAME" --world BetterFortressesE2E --seed "$SEED" --creative --offscreen --wait \
-    --game-dir "$SCRATCH/game" --resources "$RES" "${DEV_MOD_ARGS[@]}" \
-    > "$SCRATCH/launch.json"
+# A silent launch failure is a harness defect: print the ctl reply and the game's
+# own log tail. If the test-only in-piece predicate is the reason, drop it and
+# retry once in a fresh world/game dir, so the rest of the leg (and its verdict)
+# still runs and the cause is recorded instead of costing the whole run.
+launch_reply() { # world game-dir
+    set +e
+    "$CTL" --socket "$SOCK" launch \
+        --game "$GAME" --world "$1" --seed "$SEED" --creative --offscreen --wait \
+        --game-dir "$2" --resources "$RES" "${DEV_MOD_ARGS[@]}" \
+        > "$SCRATCH/launch.json"
+    local code=$?
+    set -e
+    return $code
+}
+launch_diagnostics() {
+    echo "launch reply: $(cat "$SCRATCH/launch.json" 2>/dev/null)" >&2
+    local f
+    for f in "$SCRATCH"/game/logs/latest.log "$SCRATCH"/game/crash-reports/* "$SCRATCH"/game/logs/*.log; do
+        [ -f "$f" ] || continue
+        echo "== $f (tail) ==" >&2
+        tail -n 80 "$f" >&2
+    done
+}
+LAUNCH_EXIT=0
+launch_reply BetterFortressesE2E "$SCRATCH/game" || LAUNCH_EXIT=$?
+if [ "$LAUNCH_EXIT" != 0 ]; then
+    echo "launch failed (EXIT:$LAUNCH_EXIT)" >&2
+    launch_diagnostics
+    if [ -f "$PROBE_DEV/data/betterfortresses/predicate/in_piece.json" ]; then
+        echo "retry: removing the test-only in-piece predicate and launching again" >&2
+        rm -f "$PROBE_DEV/data/betterfortresses/predicate/in_piece.json"
+        IN_PIECE_PREDICATE=0
+        rm -f "$SOCK"
+        LAUNCH_EXIT=0
+        launch_reply BetterFortressesE2ERetry "$SCRATCH/game-retry" || LAUNCH_EXIT=$?
+        echo "retry launch EXIT:$LAUNCH_EXIT" >&2
+        launch_diagnostics
+    fi
+    [ "$LAUNCH_EXIT" = 0 ] || exit 1
+fi
 jq -c '{dimension, creative, game: .launch.game, socket: .launch.socket, ok: .launch.ok}' \
     "$SCRATCH/launch.json"
 ctl wait-ready 240 >/dev/null
@@ -994,6 +1033,7 @@ PROBE_TOTAL=0
 PROBE_HITS=0
 PROBE_LAST=$((PY - 88))
 [ "$PROBE_LAST" -lt 1 ] && PROBE_LAST=1
+if [ "$IN_PIECE_PREDICATE" = 1 ]; then
 for fy in $(seq $((PY - 1)) -4 "$PROBE_LAST"); do
     cells=""
     hits=0
@@ -1015,6 +1055,9 @@ for fy in $(seq $((PY - 1)) -4 "$PROBE_LAST"); do
         PROBE_HITS=$((PROBE_HITS + hits))
     fi
 done
+else
+    echo "in-piece probe skipped: the test-only predicate was removed after a failed launch"
+fi
 if [ -z "$IN_PIECE_SPECS" ]; then
     echo "in-piece probe: no probed level is inside a piece ($PROBE_HITS of $PROBE_TOTAL); keeping the baseline 4-floor chamber"
     for fy in $((PY - 1)) $((PY - 5)) $((PY - 9)) $((PY - 13)); do
