@@ -158,6 +158,14 @@ jobs:
           [ $fits_code -eq 0 ] || [ $fits_code -eq 2 ] || exit $fits_code
           mkdir -p "$GITHUB_WORKSPACE/package"
           cp -a "$hmod" "$GITHUB_WORKSPACE/package/$MOD_ID.hmod"
+          # The licence notices travel inside the delivered archive (tools/notice.py);
+          # this branch carries LICENSE from the author repo root. Restored by hand:
+          # the campaign templates have no notice step (recorded in the port notes).
+          if [ -f "$GITHUB_WORKSPACE/tools/notice.py" ] && [ -f "$GITHUB_WORKSPACE/LICENSE" ]; then
+            ( cd "$GITHUB_WORKSPACE" && python3 tools/notice.py "package/$MOD_ID.hmod" ) | tee -a "$RUNNER_TEMP/package-check.log"
+            cargo horizon-mod check "$GITHUB_WORKSPACE/package/$MOD_ID.hmod" >> "$RUNNER_TEMP/package-check.log" 2>&1
+            echo "NOTICED_CHECK_EXIT:$?" | tee -a "$RUNNER_TEMP/package-check.log"
+          fi
           size=$(stat -c %s "$GITHUB_WORKSPACE/package/$MOD_ID.hmod")
           sha=$(sha256sum "$GITHUB_WORKSPACE/package/$MOD_ID.hmod" | cut -d' ' -f1)
           {
