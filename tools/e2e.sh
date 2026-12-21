@@ -267,7 +267,10 @@ fi
 # jigsaw piece - the same read the carried entry's `bounding_box: piece` makes.
 if [ -n "${PROBE_DEV:-}" ] && [ -d "$PROBE_DEV" ]; then
     mkdir -p "$PROBE_DEV/data/betterfortresses/predicate"
-    printf '%s\n' '{"condition":"minecraft:location_check","predicate":{"structures":"betterfortresses:fortress"}}' \
+    # 26.3 predicates dispatch on `type` (the registry graph refuses the old
+    # `condition` key: "No key type in predicate", fields.rs). The first
+    # in-piece attempt wrote `condition` and the launch died on it.
+    printf '%s\n' '{"type":"minecraft:location_check","predicate":{"structures":"betterfortresses:fortress"}}' \
         > "$PROBE_DEV/data/betterfortresses/predicate/in_piece.json"
     IN_PIECE_PREDICATE=1
     echo "in-piece predicate: $PROBE_DEV/data/betterfortresses/predicate/in_piece.json (test-only)"
@@ -1071,6 +1074,17 @@ if [ -z "$IN_PIECE_SPECS" ]; then
     done
 else
     echo "in-piece chamber: $PROBE_HITS of $PROBE_TOTAL probed cell(s) answered in-piece ($PROBE_ERRORS unreadable replies)"
+fi
+# A skipped or void probe is not a measurement. Run 50858554662 was green with
+# the probe skipped (its predicate was rejected at launch and removed by the
+# retry above), so the default leg now refuses that: an unmeasured chamber can
+# not be reported as a sampled one.
+if [ "$SELFTEST" = 0 ] && [ "$NO_SPAWNS" = 0 ]; then
+    [ "$IN_PIECE_PREDICATE" = 1 ] \
+        || fail "the in-piece probe did not run (the test-only predicate was rejected at launch), so the chamber is not in-piece-gated and the magma assertion would be unmeasured"
+    if [ "$PROBE_TOTAL" -gt 0 ] && [ "$PROBE_ERRORS" -eq "$PROBE_TOTAL" ]; then
+        fail "the in-piece probe is void: all $PROBE_TOTAL replies were unreadable (neither a pass nor 'Test failed')"
+    fi
 fi
 CARVE_AIR=$(ctl command "execute in $DIM run fill $((PX - 20)) $((PY - 14)) $((PZ - 20)) $((PX + 20)) $((PY + 2)) $((PZ + 20)) minecraft:air" | chat)
 echo "fill air $((PX - 20)) $((PY - 14)) $((PZ - 20)) .. $((PX + 20)) $((PY + 2)) $((PZ + 20)) -> $CARVE_AIR"
