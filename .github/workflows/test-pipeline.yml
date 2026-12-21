@@ -512,6 +512,24 @@ jobs:
           echo "EXIT:$code"
           if [ $code -eq 0 ]; then echo "::error::SELFTEST=1 run PASSED — the inverted assertion did not fail (exit 0); the harness is not fail-capable under SELFTEST or does not honor the env"; exit 1; fi
           echo "SELFTEST inverted leg failed as required (EXIT:$code)"
+      - name: NO_SPAWNS counterfactual leg (the carried spawn table removed; the harness asserts zero groups)
+        shell: bash
+        run: |
+          set +e
+          env GAME="$E2E_ROOT/exports/$MOD_ID/horizon-client" \
+              CTL="$E2E_ROOT/exports/$MOD_ID/horizon-ctl" \
+              CONTROL_GAME="$E2E_ROOT/exports/control/horizon-client" \
+              RES="$RES_DIR" HORIZON_RES="$RES_DIR" \
+              E2E_TMP="$E2E_ROOT/scratch" \
+              SOCK="$E2E_ROOT/scratch/$MOD_ID-e2e.sock" GSOCK="$E2E_ROOT/scratch/$MOD_ID-e2e-guest.sock" \
+              SHOT_DIR="$PWD/e2e-shots" LOG="$RUNNER_TEMP/e2e-no-spawns-transcript.log" \
+              NO_SPAWNS=1 \
+              timeout 2400 bash tools/e2e.sh > "$RUNNER_TEMP/e2e-no-spawns.log" 2>&1
+          code=$?
+          tail -n 40 "$RUNNER_TEMP/e2e-no-spawns-transcript.log" 2>/dev/null || tail -n 40 "$RUNNER_TEMP/e2e-no-spawns.log"
+          echo "EXIT:$code"
+          if [ $code -ne 0 ]; then echo "::error::NO_SPAWNS=1 run failed (exit $code) - the counterfactual must assert zero spawn groups and pass"; exit 1; fi
+          echo "NO_SPAWNS counterfactual leg passed (EXIT:0)"
       - name: Upload e2e logs (text only; no Mojang-derived files ever)
         if: always()
         uses: actions/upload-artifact@v4
@@ -522,6 +540,8 @@ jobs:
             ${{ runner.temp }}/e2e-human.log
             ${{ runner.temp }}/e2e-selftest-transcript.log
             ${{ runner.temp }}/e2e-selftest.log
+            ${{ runner.temp }}/e2e-no-spawns-transcript.log
+            ${{ runner.temp }}/e2e-no-spawns.log
             ${{ runner.temp }}/e2e-package-build.log
             ${{ runner.temp }}/hmodtool-build.log
             ${{ runner.temp }}/prepare.log
