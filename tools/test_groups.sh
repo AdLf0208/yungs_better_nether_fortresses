@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Unit fixtures for the spawn-group signature in tools/groups.sh.
+#
+# tools/e2e.sh runs this before the game in every leg, so the hosted pipeline
+# checks the signature itself before any window is sampled. The fixtures are
+# synthetic id/position tables with exact expected tokens: red when the
+# signature regresses to reporting a merged consecutive-id run as one group.
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=groups.sh
+. "$HERE/groups.sh"
+
+FAILS=0
+check() { # name expected actual
+    if [ "$2" = "$3" ]; then
+        echo "ok: $1 -> $3"
+    else
+        echo "UNIT FAIL: $1: expected [$2], got [$3]"
+        FAILS=$((FAILS + 1))
+    fi
+}
+
+sig() { group_signature | sed 's/ $//'; }
+
+# Feed "id x y z" lines on stdin; compare the signature and its verified max.
+case_check() { # name expected-signature expected-max
+    local name=$1 want_sig=$2 want_max=$3 got_sig got_max
+    got_sig=$(sig)
+    got_max=$(verified_group_max "$got_sig")
+    check "$name signature" "$want_sig" "$got_sig"
+    check "$name max" "$want_max" "$got_max"
+}
+
+# One consecutive-id run of 7 whose members are two groups on different
+# floors: it must split into 4 (y=69) and 3 (y=73), not read as one mixed run.
+case_check "merged 4+3 run splits by y" \
+    "4:y=69:same-y:spread=3.0 3:y=73:same-y:spread=2.0" 4 <<'EOF'
+100 0 69 0
+101 1 69 0
+102 2 69 0
+103 3 69 0
+104 0 73 0
+105 1 73 0
+106 2 73 0
+EOF
+
+# Same y, but the fourth member is 16 from the first: the 12-block rule
+# starts a new sub-group (the first three stay together, max pairwise 8).
+case_check "same-y run splits on the 12-block rule" \
+    "3:y=70:same-y:spread=8.0 1:y=70:same-y:spread=0.0" 3 <<'EOF'
+200 0 70 0
+201 4 70 0
+202 8 70 0
+203 16 70 0
+EOF
+
+# A chain: 11 from the previous member joins, but 22 from the first one does
+# not - the rule is max pairwise distance, not nearest-neighbour.
+case_check "chain joins nearest but not pairwise" \
+    "2:y=71:same-y:spread=11.0 1:y=71:same-y:spread=0.0" 2 <<'EOF'
+300 0 71 0
+301 11 71 0
+302 22 71 0
+EOF
+
+# A gap in the ids ends a run even when the positions are close.
+case_check "non-consecutive ids are separate runs" \
+    "2:y=72:same-y:spread=1.0 2:y=72:same-y:spread=1.0" 2 <<'EOF'
+400 0 72 0
+401 1 72 0
+410 0 72 5
+411 1 72 5
+EOF
+
+# A single entity is a run of one: no group.
+case_check "single entity is no group" "1:y=69:same-y:spread=0.0" 0 <<'EOF'
+500 3 69 7
+EOF
+
+# Fractional y inside one block is one floor (the signature compares block
+# y); the spread still uses the exact positions.
+case_check "fractional y in one block joins" "2:y=69:same-y:spread=2.1" 2 <<'EOF'
+700 0 69.2 0
+701 2 69.8 0
+EOF
+
+# Nothing sampled: empty signature, no groups.
+case_check "empty input" "" 0 < /dev/null
+
+check "run_lengths of a merged run" "7" \
+    "$(printf '100\n101\n102\n103\n104\n105\n106\n' | run_lengths | tr '\n' ' ' | sed 's/ $//')"
+
+# The magma differential: which site sampled a verified count-4 magma group.
+# The vanilla-fortress positive control spawns from the pin's own
+# fortress_enemies() list, whose magma entry is the same count 4 as the carried
+# one, so a group there proves the harness can see the entry at all; a group at
+# the mod fortress is the carried table's. Exact expected values:
+check "differential site: mod group of 4" "mod" "$(differential_site 4 0)"
+check "differential site: vanilla group of 4" "vanilla" "$(differential_site 0 4)"
+check "differential site: neither reaches 4" "none" "$(differential_site 3 2)"
+check "differential site: mod wins when both" "mod" "$(differential_site 4 4)"
+check "differential site: vanilla when mod is short" "vanilla" "$(differential_site 2 4)"
+check "differential site: nothing sampled" "none" "$(differential_site 0 0)"
+# The wither differential: which site sampled a verified wither group of 4.
+# The carried wither count is 5 but the pin clips a species to
+# max_cluster_size 4, so 4 is the largest observable group - and the
+# vanilla-fortress positive control can sample it from the pin's own
+# fortress_enemies() wither 5 entry, which proves the harness can see the
+# entry at all. Exact expected values:
+check "wither differential: mod group of 4" "mod" "$(wither_differential 4 0)"
+check "wither differential: vanilla group of 4" "vanilla" "$(wither_differential 0 4)"
+check "wither differential: neither reaches 4" "none" "$(wither_differential 3 2)"
+check "wither differential: mod wins when both" "mod" "$(wither_differential 4 4)"
+check "wither differential: vanilla when mod is short" "vanilla" "$(wither_differential 3 4)"
+check "wither differential: nothing sampled" "none" "$(wither_differential 0 0)"
+merged_sig=$(printf '100 0 69 0\n101 1 69 0\n102 2 69 0\n103 3 69 0\n104 0 73 0\n105 1 73 0\n106 2 73 0\n' | sig)
+check "verified groups of the merged fixture" "4:y=69 3:y=73" \
+    "$(verified_groups "$merged_sig" | tr '\n' ' ' | sed 's/ $//')"
+
+# The in-piece chamber's floor extent: the bounding box of the probe cells that
+# answered in-piece ("dx dz 1"), and nothing when no cell did. The mod site's
+# carried entry is piece-bounded, so only floors inside a jigsaw piece count
+# there; the extent is what the harness carves. Exact expected values:
+extent() { printf '%s\n' "$@" | piece_floor_extent; }
+check "piece extent: cross of five cells" "-8 -8 8 8" \
+    "$(extent '-8 0 1' '0 0 1' '8 0 1' '0 -8 1' '0 8 1')"
+check "piece extent: one cell, the failed ones ignored" "0 0 0 0" \
+    "$(extent '0 0 1' '8 0 0' '0 8 0')"
+check "piece extent: nothing in a piece" "" \
+    "$(extent '-8 0 0' '0 0 0' '8 -8 0')"
+check "piece extent: opposite corners span the grid" "-16 -16 16 16" \
+    "$(extent '-16 -16 1' '16 16 1')"
+check "piece extent: malformed lines are ignored" "8 8 8 8" \
+    "$(extent '8 8 1' 'bad line' '1 2')"
+
+# The carved chamber's floor levels: the same 4-floor chamber (one level below
+# the player, then every 4) is always carved, and every further 4-spaced level
+# is added while it stays inside the measured in-bounds extent (the lowest
+# structure block y). Exact expected lists:
+floors() { chamber_floors "$1" "$2" | tr '\n' ' ' | sed 's/ $//'; }
+check "chamber floors: extent at the chamber bottom keeps the 4-floor chamber" \
+    "79 75 71 67" "$(floors 80 67)"
+check "chamber floors: extent above the chamber still keeps the same four" \
+    "79 75 71 67" "$(floors 80 80)"
+check "chamber floors: one in-bounds level below adds one floor" \
+    "79 75 71 67 63" "$(floors 80 64)"
+check "chamber floors: a deep extent adds every in-bounds level" \
+    "79 75 71 67 63 59 55 51 47 43 39 35 31" "$(floors 80 30)"
+check "chamber floors: anchored on another player y" \
+    "89 85 81 77 73 69 65 61 57 53 49" "$(floors 90 50)"
+
+if [ "$FAILS" -gt 0 ]; then
+    echo "UNIT RESULT: $FAILS check(s) failed"
+    exit 1
+fi
+echo "UNIT RESULT: all fixtures passed"

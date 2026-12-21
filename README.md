@@ -1,19 +1,14 @@
-# YUNG's Better Nether Fortresses — a Horizon port
+# YUNG's Better Nether Fortresses — Horizon port
 
-**YUNG's Better Nether Fortresses** is a Minecraft mod. A complete overhaul to vanilla Nether Fortesses!. This repository is a **port of it to [Horizon](https://github.com/horizon-rust/horizon)**, the Rust engine for Minecraft Java 26.3. It carries the complete source of the port plus the content files it ships, and installs as a single `.hmod` package.
+A **content-only** `.hmod` port of YUNG's Better Nether Fortresses
+(1.21.1-NeoForge-3.1.5, mod id `betterfortresses`) to Minecraft Java 26.3 on
+Horizon, at pin `7ec3f5b46c2cd06bff377e8080bffef3e7edff19`.
 
-Upstream: [YUNG-GANG/YUNGs-Better-Fortresses](https://github.com/YUNG-GANG/YUNGs-Better-Fortresses) — licence **LGPL-3.0-only**.
+**Class + tier:** `content` / `data` — the mod is worldgen data (one structure,
+one structure set, 15 template pools, 169 structure templates, 9 loot tables)
+and the port carries it; no native module, no Rust, no hooks.
 
-| | |
-|---|---|
-| Upstream mod | YUNG's Better Nether Fortresses ([source](https://github.com/YUNG-GANG/YUNGs-Better-Fortresses)) |
-| Ported to | Horizon 0b14f8a, Minecraft Java 26.3, mod API `0.2` |
-| Package | `betterfortresses.hmod` (install it with the Horizon launcher) |
-| Licence | **LGPL-3.0-only** — the upstream mod's licence; see [Licence and credit](#licence-and-credit) |
-
-## What this port implements
-
-### What it implements
+## What it implements
 
 - `betterfortresses:fortress`, a Nether fortress of a keep, halls, bridges and
   blaze towers, assembled by the pin's YUNG's-API jigsaw (`yungsapi:yung_jigsaw`)
@@ -24,47 +19,61 @@ Upstream: [YUNG-GANG/YUNGs-Better-Fortresses](https://github.com/YUNG-GANG/YUNGs
 - 167 of the jar's 169 templates, the nine chest loot tables and the three lang
   files.
 
-## Not yet ported
+## What it does not (see `notes.md`, "Gaps")
 
-- **Vanilla fortresses are not disabled.** The mod's
-- **The six Java processors are not carried** (pillars under bridges and keeps,
-- **Element `condition`s are not run** (92 in the jar: 90 `yungsapi:depth`,
-- **Element `modifiers` are not run** (8 elements).
-- **Structure `spawn_overrides` are not read for mod structures.** The pin's
-- **`size` 20 instead of 46** (patch 3): the fortress is shallower than the
-- **The `yungsapi:` structure tags are not carried** (`remove_basalt_columns_feature_in`,
-- **`data/minecraft/advancement/nether/find_fortress.json` is not carried**: a
+- Four Java structure processors: lava pools (`liquid_block_processor`), item
+  frames, red sandstone stairs and bridge arches. Pillars, stair pillars and
+  the nether wart thinning are carried as the pin's data processors.
+- Vanilla fortresses stay (the mod's mixin that turns them off has no data form
+  at this pin).
+- The mod structure's `spawn_overrides` are carried in the pin's `count` shape
+  and the spawner's prepared root carries them. The blaze entry's 2-3 group was
+  sampled in the default leg with 0 in the `NO_SPAWNS` leg. The wither entry
+  (count 5, clipped to the pin's cluster cap 4) is now sampled at both sites with
+  the same split signature as magma and read through `wither_differential`:
+  `blocked(no-wither-group-sample)` - the mod fortress reached a verified group
+  of 3 and the vanilla-fortress control none (run 50810230267). The magma entry
+  is `blocked(no-magma-group-at-mod-site)`: the vanilla-fortress positive control
+  (the pin's own identical magma 4 entry), sampled with the same signature in an
+  extended in-bounds chamber, produced verified groups of 4 while the mod site
+  reached 3 - the harness can sample the entry, so the gap is the mod site's
+  piece gating or lookup (see `notes.md`).
+- YUNG's element `condition`s and `modifiers` are not run.
+- The structure's `size` is capped at the pin's bound (20 instead of 46), so the
+  fortress is shallower than the mod's.
 
-## Installing
+## Licence
 
-1. Install the [Horizon launcher](https://github.com/horizon-rust/horizon/releases) (0.2.70 or newer).
-2. Add `betterfortresses.hmod` to the instance's mods.
-3. The package is pinned to a specific Horizon build; the launcher checks that pin.
+**LGPL-3.0-only**, the same licence as the mod, with the complete corresponding
+source in this repository (`content/`, `tools/`, `notes.md`). See `LICENSE`,
+`COPYING` and `LICENSE-NOTICE.md`; the notices are also inside the `.hmod`.
+Local-only until the maintainer approves publishing.
 
-## Licence and credit
+## Build, check and verify
 
-YUNG's Better Nether Fortresses was created by its upstream authors; the code, models and assets in the original mod
-remain theirs and are used here under **LGPL-3.0-only**. The Rust in this repository is a clean-room
-rewrite for Horizon, not a translation of the original source.
+The package ladder and the in-game legs run on the hosted pipeline
+(`test/github-actions-betterfortresses`, `gh-slice.sh`); no local toolchain is
+used. The static checks are plain Python:
 
-- `LICENSE` — the upstream licence text.
-- `LICENSE-NOTICE.md` — what this port carries and where it came from.
-- The upstream project: https://github.com/YUNG-GANG/YUNGs-Better-Fortresses
-
-## Technical details
-
+```sh
+python3 tools/verify_content.py        # static fidelity against the jar + the 26.3 tables
+python3 tools/apply_patches.py --dry-run  # every hand patch is idempotent
+# hosted (Tier G):
+bash ports/tools/gh-slice.sh prepare betterfortresses
+bash ports/tools/gh-slice.sh dispatch betterfortresses
+bash ports/tools/gh-slice.sh mirror betterfortresses <run-id>
 ```
-horizon-mod.toml   package manifest (id, version, api, [native] pin)
-Cargo.toml         the crate; depends on `horizon-mod-api` from the fetched SDK
-src/               lib.rs (the one `impl Hooks`), runtime.rs (pure logic + tests), glue
-assets/ data/      the content the package ships
-tools/             content generators and the e2e scenario
-```
 
-- Build: `cargo horizon-mod build` (packages; it does not compile against the game).
-- Test: `cargo test`, `cargo clippy --all-targets -- -D warnings`.
-- In-game: `ports/tools/launcher-game.sh run betterfortresses` in the campaign tree, or install the
-  `.hmod` and play; the harness scenario is `tools/e2e.sh`.
+The harness legs themselves are `tools/e2e.sh` (default), `SELFTEST=1` (must
+fail), `NO_RECIPE=1`, `NO_CONTENT=1`, `NO_SPAWNS=1` (no magma, blaze or wither
+group without the carried table) and `NO_STAIRS=1`/`NO_WART=1`/`NO_PILLARS=1`
+(each must fail). Each leg first runs `tools/test_groups.sh`, the unit fixtures
+of the spawn-group signature in `tools/groups.sh`; mobs are purged through
+Peaceful (never killed, so a dead cube's split children cannot read as a group),
+and the default leg captures two screenshots into `SHOT_DIR` (the mod-site spawn
+chamber and the vanilla-fortress control chamber).
 
-This repository is generated from the campaign's port at `ports/betterfortresses/`; the port's own
-`notes.md` is the full record (decisions, traps, evidence).
+Artifact: `betterfortresses.hmod` (port root), version 0.2.4, 408,658 B, SHA-256
+`07b7a924ca6b57aecde9cf849366aa377ad6f56c9613e62b46ef4b4434bfaa3f`, 204 entries
+(the hosted ladder built it twice byte-identically - raw `b242cdf7…` - and
+`gh-slice.sh mirror` deployed it; the notices are inside).
