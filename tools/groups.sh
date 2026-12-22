@@ -20,8 +20,9 @@
 # sub-group.
 
 # Consecutive-id run lengths of id-sorted lines (raw runs, before the split).
+# Sorts first: callers feed entity JSON order, not id order.
 run_lengths() {
-    awk 'NF { if (prev != "" && $1 == prev + 1) { n++ } else { if (n) print n; n = 1 } prev = $1 } END { if (n) print n }'
+    sort -n | awk 'NF { if (prev != "" && $1 == prev + 1) { n++ } else { if (n) print n; n = 1 } prev = $1 } END { if (n) print n }'
 }
 
 group_signature() {
@@ -176,9 +177,10 @@ merged_group_max() {
 #   raw=<n>:non-table    a sub-group exceeds 3: not the carried entry (the
 #                        blaze tower's mob_spawner spawns 4 at a time)
 #   raw=0:none           no run of >= 2
-# Ties at the same raw keep the strongest observation
-# (non-table > merged-2-3 > within-2-3): a 4-run that was ever one sub-group of
-# 4 must not be averaged away by another 4-run that split cleanly.
+# The strongest observation wins regardless of raw size
+# (non-table > merged-2-3 > within-2-3), the largest raw within a class: a
+# 4-run that was one sub-group of 4 is never averaged away by a larger run that
+# split cleanly, and a >3 run that split cleanly outranks a within run.
 # Fixtures with exact values: tools/test_groups.sh.
 blaze_attribution() {
     printf '%s\n' "$@" | awk '
@@ -196,7 +198,7 @@ blaze_attribution() {
             else if (maxsub <= 3) cls = "merged-2-3"
             else cls = "non-table"
             rank = (cls == "non-table") ? 3 : (cls == "merged-2-3") ? 2 : 1
-            if (raw > maxraw || (raw == maxraw && rank > maxrank)) {
+            if (rank > maxrank || (rank == maxrank && raw > maxraw)) {
                 maxraw = raw; maxrank = rank; maxcls = cls
             }
         }

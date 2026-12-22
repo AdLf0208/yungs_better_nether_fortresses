@@ -90,6 +90,9 @@ case_check "empty input" "" 0 < /dev/null
 
 check "run_lengths of a merged run" "7" \
     "$(printf '100\n101\n102\n103\n104\n105\n106\n' | run_lengths | tr '\n' ' ' | sed 's/ $//')"
+# Callers feed entity JSON order, not id order: run_lengths sorts first.
+check "run_lengths sorts id order" "4" \
+    "$(printf '103\n100\n102\n101\n' | run_lengths | tr '\n' ' ' | sed 's/ $//')"
 
 # The magma differential: which site sampled a verified count-4 magma group.
 # The vanilla-fortress positive control spawns from the pin's own
@@ -229,6 +232,12 @@ check "blaze attribution: the largest run wins over a small one" "raw=4:non-tabl
 check "blaze attribution: a 4-run tie keeps the non-table reading" "raw=4:non-table" \
     "$(blaze_attribution "raw=4 y=79 same-y yset=79 spread=18.0 subgroups=2:y=79:same-y:spread=2.0+2:y=79:same-y:spread=2.0 positions=[0,79,0 2,79,0 16,79,0 18,79,0]" \
         "raw=4 y=79 same-y yset=79 spread=6.0 subgroups=4:y=79:same-y:spread=6.0 positions=[0,79,0 2,79,0 4,79,0 6,79,0]")"
+check "blaze attribution: a non-table 4-run outranks a larger merged run" "raw=4:non-table" \
+    "$(blaze_attribution "raw=5 y=53 mixed-y yset=53,79 spread=50.6 subgroups=1:y=53:same-y:spread=0.0+3:y=79:same-y:spread=4.5+1:y=79:same-y:spread=0.0 positions=[148.5,53.0,145.5 123.9,79.0,123.9 125.5,79.0,126.5 127.5,79.0,126.5 110.3,79.0,124.8]" \
+        "raw=4 y=71 same-y yset=71 spread=4.7 subgroups=4:y=71:same-y:spread=4.7 positions=[109.5,71.0,112.5 107.3,71.0,113.6 112.1,71.0,113.5 110.5,71.0,112.5]")"
+check "blaze attribution: a merged >3 run outranks a smaller within run" "raw=5:merged-2-3" \
+    "$(blaze_attribution "raw=2 y=93 same-y yset=93 spread=2.0 subgroups=2:y=93:same-y:spread=2.0 positions=[116.5,93.0,113.5 116.5,93.0,115.5]" \
+        "raw=5 y=53 mixed-y yset=53,79 spread=50.6 subgroups=1:y=53:same-y:spread=0.0+3:y=79:same-y:spread=4.5+1:y=79:same-y:spread=0.0 positions=[148.5,53.0,145.5 123.9,79.0,123.9 125.5,79.0,126.5 127.5,79.0,126.5 110.3,79.0,124.8]")"
 check "blaze attribution: empty input" "raw=0:none" "$(blaze_attribution)"
 check "blaze attribution: a single entity is no run" "raw=0:none" \
     "$(attr '500 3 69 7')"
