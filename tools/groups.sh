@@ -58,6 +58,113 @@ group_signature() {
         END { flush(); print "" }'
 }
 
+# Raw-run instrumentation for the magma sample: every consecutive-id run
+# printed whole, BEFORE the 12-block split, so a raw run of 4 can be attributed
+# instead of guessed. One line per run:
+#   raw=<n> y=<first block y> <same-y|mixed-y> yset=<sorted block ys>
+#   spread=<max pairwise over all members> subgroups=<split tokens joined by +>
+#   positions=[x,y,z ...]
+# The pin places a spawn group's members with one shared y and a random walk of
+# up to 5 blocks per axis per member (`spawn_category_for_position`,
+# spawn_selection.rs), so one group of 4 can spread past 12 blocks on one y -
+# the pre-split spread is what tells that apart from two merged groups.
+run_report() {
+    sort -n | awk '
+        function flush(   i, j, k, v, dy, spread, d, ylist, subtokens, pos, sn, sx, sy, sz, sspread, a, b) {
+            if (n == 0) return
+            dy = 0
+            for (i = 2; i <= n; i++) if (int(ys[i]) != int(ys[1])) dy = 1
+            spread = 0
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
+                d = sqrt((xs[i]-xs[j])^2 + (ys[i]-ys[j])^2 + (zs[i]-zs[j])^2)
+                if (d > spread) spread = d
+            }
+            # The block ys, sorted ascending and unique.
+            ylist = ""
+            for (i = 1; i <= n; i++) {
+                v = int(ys[i])
+                if (!(v in seen_y)) {
+                    seen_y[v] = 1
+                    k = ++yc
+                    while (k > 1 && yl[k-1] > v) { yl[k] = yl[k-1]; k-- }
+                    yl[k] = v
+                }
+            }
+            for (i = 1; i <= yc; i++) ylist = ylist (i > 1 ? "," : "") yl[i]
+            for (i = 1; i <= yc; i++) delete seen_y[yl[i]]
+            yc = 0
+            # The sub-groups: the same split group_signature applies (shared
+            # block y, every member within 12 of every other).
+            subtokens = ""
+            sn = 0
+            for (i = 1; i <= n; i++) {
+                if (sn > 0 && int(ys[i]) == int(sy[1])) {
+                    join = 1
+                    for (j = 1; j <= sn; j++) {
+                        d = sqrt((sx[j]-xs[i])^2 + (sy[j]-ys[i])^2 + (sz[j]-zs[i])^2)
+                        if (d > 12) { join = 0; break }
+                    }
+                } else join = 0
+                if (!join) {
+                    if (sn > 0) {
+                        sspread = 0
+                        for (a = 1; a <= sn; a++) for (b = a + 1; b <= sn; b++) {
+                            d = sqrt((sx[a]-sx[b])^2 + (sy[a]-sy[b])^2 + (sz[a]-sz[b])^2)
+                            if (d > sspread) sspread = d
+                        }
+                        token = sprintf("%d:y=%d:same-y:spread=%.1f", sn, int(sy[1]), sspread)
+                        subtokens = subtokens (subtokens == "" ? "" : "+") token
+                    }
+                    sn = 0
+                }
+                sn++; sx[sn] = xs[i]; sy[sn] = ys[i]; sz[sn] = zs[i]
+            }
+            if (sn > 0) {
+                sspread = 0
+                for (a = 1; a <= sn; a++) for (b = a + 1; b <= sn; b++) {
+                    d = sqrt((sx[a]-sx[b])^2 + (sy[a]-sy[b])^2 + (sz[a]-sz[b])^2)
+                    if (d > sspread) sspread = d
+                }
+                token = sprintf("%d:y=%d:same-y:spread=%.1f", sn, int(sy[1]), sspread)
+                subtokens = subtokens (subtokens == "" ? "" : "+") token
+            }
+            pos = ""
+            for (i = 1; i <= n; i++) pos = pos (i > 1 ? " " : "") xs[i] "," ys[i] "," zs[i]
+            printf "raw=%d y=%d %s yset=%s spread=%.1f subgroups=%s positions=[%s]\n",
+                n, int(ys[1]), (dy ? "mixed-y" : "same-y"), ylist, spread, subtokens, pos
+            n = 0
+        }
+        NF {
+            if (prev != "" && $1 == prev + 1) { n++; xs[n]=$2; ys[n]=$3; zs[n]=$4 }
+            else { flush(); n=1; xs[1]=$2; ys[1]=$3; zs[1]=$4 }
+            prev = $1
+        }
+        END { flush() }'
+}
+
+# The merged-group reading of run_report: a one-y run counts as ONE group when
+# its max pairwise spread is at most the tolerance - a group placed by the
+# pin's own walk can exceed the 12-block split rule without being two groups -
+# and its size is capped at the pin's max_cluster_size 4
+# (spawn_selection.rs). Mixed-y runs and spreads above the tolerance never
+# merge: they keep the split reading. Prints the largest merged group (0 when
+# none). Fixtures with exact values: tools/test_groups.sh.
+merged_group_max() {
+    awk -v tol=16 -v cap=4 '
+        {
+            raw = 0; same = 0; spread = -1
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^raw=/) raw = substr($i, 5) + 0
+                else if ($i == "same-y") same = 1
+                else if ($i ~ /^spread=/) spread = substr($i, 8) + 0
+            }
+            if (!same || raw < 2 || spread < 0 || spread > tol) next
+            g = raw > cap ? cap : raw
+            if (g > max) max = g
+        }
+        END { print max + 0 }'
+}
+
 # Verified groups: a sub-group of >= 2 members (the signature already holds
 # one y and <= 12 blocks). Prints one "n:y=<y>" token per group.
 verified_groups() {

@@ -167,6 +167,41 @@ check "in-piece level counts: hits per level in input order" \
     "y=80 hits=2|y=81 hits=0|y=82 hits=2" \
     "$(counts '80 0 0 1' '80 8 0 1' '81 0 0 0' '81 8 0 0' '82 0 0 1' '82 8 0 1')"
 
+# The raw-run report: every consecutive-id run with its member positions, its
+# y set, the max pairwise spread computed BEFORE the 12-block split, and the
+# sub-groups the split produces. This is the attribution instrument for a raw
+# magma run of 4: the pin places a spawn group's members with one shared y and
+# a random walk of up to 5 blocks per axis per member (`spawn_selection.rs`,
+# `spawn_category_for_position`), so a one-y run can spread past 12 without
+# being two groups. Exact expected lines:
+report() { printf '%s\n' "$@" | run_report | tr '\n' '|' | sed 's/|$//'; }
+check "raw report: merged 4+3 run" \
+    "raw=7 y=69 mixed-y yset=69,73 spread=5.0 subgroups=4:y=69:same-y:spread=3.0+3:y=73:same-y:spread=2.0 positions=[0,69,0 1,69,0 2,69,0 3,69,0 0,73,0 1,73,0 2,73,0]" \
+    "$(report '100 0 69 0' '101 1 69 0' '102 2 69 0' '103 3 69 0' '104 0 73 0' '105 1 73 0' '106 2 73 0')"
+check "raw report: one-y run of 4, spread 14.1, split 3+1" \
+    "raw=4 y=79 same-y yset=79 spread=14.1 subgroups=3:y=79:same-y:spread=8.0+1:y=79:same-y:spread=0.0 positions=[0,79,0 4,79,0 8,79,0 10,79,10]" \
+    "$(report '100 0 79 0' '101 4 79 0' '102 8 79 0' '103 10 79 10')"
+check "raw report: empty input" "" "$(printf '' | run_report)"
+
+# The merged-group reading of the raw report: a one-y run counts as ONE group
+# (its size capped at the pin's max_cluster_size 4, spawn_selection.rs) when
+# the max pairwise spread is at most 16 - the tolerance covering the pin's own
+# placement walk. A mixed-y run, or a one-y spread above 16, never merges.
+merged() { printf '%s\n' "$@" | run_report | merged_group_max; }
+check "merged group: one-y spread 14.1 is one group of 4" "4" \
+    "$(merged '100 0 79 0' '101 4 79 0' '102 8 79 0' '103 10 79 10')"
+check "merged group: one-y spread exactly 16 still merges" "4" \
+    "$(merged '100 0 79 0' '101 8 79 0' '102 16 79 0' '103 8 79 8')"
+check "merged group: one-y spread above 16 keeps the split" "0" \
+    "$(merged '100 0 79 0' '101 5 79 0' '102 10 79 0' '103 16 79 5')"
+check "merged group: mixed-y never merges" "0" \
+    "$(merged '100 0 70 0' '101 2 70 0' '102 0 72 0' '103 2 72 0')"
+check "merged group: a long one-y run is capped at 4" "4" \
+    "$(merged '100 0 79 0' '101 2 79 0' '102 4 79 0' '103 6 79 0' '104 8 79 0' '105 10 79 0')"
+check "merged group: a one-y pair with spread 13 reads 2" "2" \
+    "$(merged '100 0 79 0' '101 5 79 12')"
+check "merged group: empty input" "0" "$(printf '' | merged_group_max)"
+
 # The carved chamber's floor levels: the same 4-floor chamber (one level below
 # the player, then every 4) is always carved, and every further 4-spaced level
 # is added while it stays inside the measured in-bounds extent (the lowest

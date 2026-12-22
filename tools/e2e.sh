@@ -1138,6 +1138,8 @@ MAGMA_RUNS_ALL=""
 MAGMA_GROUP_MAX=0
 MAGMA_GROUPS_ALL=""
 MAGMA_GROUP_COUNT=0
+MAGMA_MERGED_MAX=0
+MAGMA_REPORTS_ALL=""
 CENSUS_MAX=0
 CENSUS_LOW=0
 SPAWN_MAX_WINDOWS=30
@@ -1231,6 +1233,21 @@ for window in $(seq 1 "$SPAWN_MAX_WINDOWS"); do
         MAGMA_POS=$(echo "$MAGMA_JSON" | jq -r '.entities[] | select(.type == "minecraft:magma_cube") | "\(.id) \(.pos[0]) \(.pos[1]) \(.pos[2])"')
         MAGMA_RUNS=$(echo "$MAGMA_POS" | run_lengths | tr '\n' ' ')
         MAGMA_SIG=$(echo "$MAGMA_POS" | group_signature | sed 's/ $//')
+        # Raw-run instrumentation (attribution): every consecutive-id run with
+        # its member positions, y set, max pairwise spread BEFORE the 12-block
+        # split, and sub-groups. A raw=4 y=<y> spread=<d> line is printed for
+        # every raw magma run, so a count-4 is attributable instead of guessed.
+        MAGMA_REPORT=$(echo "$MAGMA_POS" | run_report)
+        if [ -n "$MAGMA_REPORT" ]; then
+            echo "window $window sample $sample: magma raw runs: $(echo "$MAGMA_REPORT" | tr '\n' ' ')"
+            MAGMA_REPORTS_ALL="$MAGMA_REPORTS_ALL $(echo "$MAGMA_REPORT" | tr '\n' ' ')"
+        fi
+        # The merged-group reading: a one-y run counts as one group when its
+        # pre-split spread is <= 16 (the pin's own placement walk can exceed
+        # 12), capped at the pin's cluster size 4. The strict split above
+        # stays the primary signature; this is reported beside it.
+        magma_merged=$(merged_group_max "$MAGMA_REPORT")
+        [ "$magma_merged" -gt "$MAGMA_MERGED_MAX" ] && MAGMA_MERGED_MAX=$magma_merged
         for r in $MAGMA_RUNS; do
             MAGMA_RUNS_ALL="$MAGMA_RUNS_ALL $r"
             [ "$r" -gt "$MAGMA_MAXRUN" ] && MAGMA_MAXRUN=$r
@@ -1486,11 +1503,14 @@ else
 fi
 echo "blaze group check: max verified group run=$BLAZE_GROUP_MAX (one y, <=12 blocks; groups:${BLAZE_GROUP_ALL:- none})"
 echo "magma group check: max verified group run=$MAGMA_GROUP_MAX, verified groups=$MAGMA_GROUP_COUNT (groups:${MAGMA_GROUPS_ALL:- none}; one y, <=12 blocks; raw runs:${MAGMA_RUNS_ALL:- none})"
+echo "magma merged-group check: max merged group=$MAGMA_MERGED_MAX (a one-y raw run with spread <=16 reads as one group, capped at the pin's cluster size 4; raw reports:${MAGMA_REPORTS_ALL:- none})"
 echo "cap census over $SPAWN_WINDOWS window(s): max=$CENSUS_MAX non-player entities within $CLEAR_R, $CENSUS_LOW window(s) below 20 (the sample-validity threshold)"
 if [ "$NO_SPAWNS" = 1 ]; then
     [ "$MAGMA_GROUP_COUNT" = 0 ] \
         || fail "counterfactual: without the carried spawn_overrides $MAGMA_GROUP_COUNT verified magma group(s) appeared within 96 ($MAGMA_GROUPS_ALL), so a default-leg magma group is not the carried table's"
-    echo "NO_SPAWNS: no magma groups (count=$MAGMA_GROUP_COUNT, max run=$MAGMA_MAXRUN) across $SPAWN_WINDOWS windows without the carried table"
+    [ "$MAGMA_MERGED_MAX" = 0 ] \
+        || fail "counterfactual: without the carried spawn_overrides a merged magma group of $MAGMA_MERGED_MAX appeared within 96 (one-y raw run with spread <=16), so a default-leg merged group is not the carried table's"
+    echo "NO_SPAWNS: no magma groups (count=$MAGMA_GROUP_COUNT, max run=$MAGMA_MAXRUN, merged max=$MAGMA_MERGED_MAX) across $SPAWN_WINDOWS windows without the carried table"
 else
     case "$MAGMA_DIFF_SITE" in
         mod)
@@ -1503,6 +1523,13 @@ else
             echo "MAGMA VERDICT: blocked(no-magma-group-sample) - neither the mod fortress (max $MAGMA_GROUP_MAX, groups=$MAGMA_GROUP_COUNT, runs:${MAGMA_RUNS_ALL:- none}) nor the vanilla-fortress positive control (max $VAN_MAGMA_GROUP_MAX, groups=$VAN_MAGMA_GROUP_COUNT, runs:${VAN_MAGMA_RUNS_ALL:- none}) produced a verified count-4 group over $SPAWN_WINDOWS windows: the harness cannot sample the entry at either site (the carried count 4 fits the pin's cluster cap 4 exactly; cap census max=$CENSUS_MAX)"
             ;;
     esac
+fi
+if [ "$NO_SPAWNS" = 0 ]; then
+    if [ "$MAGMA_MERGED_MAX" -ge 4 ]; then
+        echo "MAGMA MERGED VERDICT: spawn_overrides APPLY (merged reading) - a one-y raw magma run of $MAGMA_MERGED_MAX with spread <=16 appeared within 96 over $SPAWN_WINDOWS windows (the pin's placement walk can exceed the 12-block split rule, so the strict subgroups above under-count one group)"
+    else
+        echo "MAGMA MERGED VERDICT: no merged count-4 group (max merged=$MAGMA_MERGED_MAX over $SPAWN_WINDOWS windows; a one-y raw run with spread <=16 would read as one group)"
+    fi
 fi
 if [ "$NO_SPAWNS" = 1 ]; then
     # A single blaze is a partial group or a spawner leftover, so the
