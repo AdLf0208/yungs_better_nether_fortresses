@@ -242,6 +242,31 @@ check "blaze attribution: empty input" "raw=0:none" "$(blaze_attribution)"
 check "blaze attribution: a single entity is no run" "raw=0:none" \
     "$(attr '500 3 69 7')"
 
+# The blaze 4-run origin re-split: every raw run is re-split from its printed
+# positions at tolerance 6, tighter than the 12-block group signature. The
+# carried blaze entry is a uniform 2-3, so a 4-run that reads 2+2 at 6 blocks is
+# two merged table groups, while one that stays a single sub-group of 4 is a
+# non-table source (a single table group can never hold 4). A tighter tolerance
+# can only split more, never merge: a raw=4 that splits at 6 cannot be one group.
+# Exact expected tokens:
+resplit() { resplit_runs 6 "$(printf '%s\n' "$@" | run_report)"; }
+check "resplit: a tight 4-run stays one non-table group" \
+    "raw=4 y=79 tol6=4:non-table" \
+    "$(resplit '100 0 79 0' '101 1 79 0' '102 2 79 0' '103 3 79 0')"
+check "resplit: a 4-run 2+2 at 6 blocks is merged table groups" \
+    "raw=4 y=79 tol6=2+2:merged-2-3" \
+    "$(resplit '100 0 79 0' '101 2 79 0' '102 10 79 0' '103 12 79 0')"
+check "resplit: a mixed-y 4-run splits by y at the tighter tolerance" \
+    "raw=4 y=70 tol6=2+2:merged-2-3" \
+    "$(resplit '100 0 70 0' '101 1 70 0' '102 0 72 0' '103 1 72 0')"
+check "resplit: a 4-run 3+1 is still table-consistent" \
+    "raw=4 y=79 tol6=3+1:merged-2-3" \
+    "$(resplit '100 0 79 0' '101 1 79 0' '102 2 79 0' '103 20 79 0')"
+check "resplit: a run of 2 is reported too" \
+    "raw=2 y=79 tol6=2:merged-2-3" \
+    "$(resplit '100 0 79 0' '101 1 79 0')"
+check "resplit: empty input" "" "$(printf '' | resplit_runs 6)"
+
 # The carved chamber's floor levels: the same 4-floor chamber (one level below
 # the player, then every 4) is always carved, and every further 4-spaced level
 # is added while it stays inside the measured in-bounds extent (the lowest
