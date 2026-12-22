@@ -1133,6 +1133,8 @@ SPAWN_IN_BLAZE=0
 SPAWN_BLAZE_TOTAL=0
 BLAZE_MAXRUN=0
 BLAZE_RUNS_ALL=""
+BLAZE_REPORTS_ALL=""
+BLAZE_ATTRS_ALL=""
 MAGMA_MAXRUN=0
 MAGMA_RUNS_ALL=""
 MAGMA_GROUP_MAX=0
@@ -1177,33 +1179,26 @@ for window in $(seq 1 "$SPAWN_MAX_WINDOWS"); do
         purge_mobs
         ctl wait 100 >/dev/null
         BLAZE_JSON=$(ctl entities 96 minecraft:blaze)
+        BLAZE_POS=$(echo "$BLAZE_JSON" | jq -r '.entities[] | select(.type == "minecraft:blaze") | "\(.id) \(.pos[0]) \(.pos[1]) \(.pos[2])"')
         BLAZE_IDS=$(echo "$BLAZE_JSON" | jq -r '[.entities[] | select(.type == "minecraft:blaze") | .id] | sort | .[]')
         BLAZE_N=$(echo "$BLAZE_JSON" | jq '[.entities[] | select(.type == "minecraft:blaze")] | length')
-        BLAZE_RUNS=$(echo "$BLAZE_IDS" | awk 'NF { if (prev != "" && $1 == prev + 1) { n++ } else { if (n) print n; n = 1 } prev = $1 } END { if (n) print n }' | tr '\n' ' ')
+        BLAZE_RUNS=$(echo "$BLAZE_POS" | run_lengths | tr '\n' ' ')
         # The brief's group signature: members of a run share one y and lie
         # within 12 blocks of each other. A run token reads n:y=<y>:<same-y|mixed-y>:spread=<max pairwise distance>.
-        BLAZE_SIG=""
-        if [ -n "$BLAZE_IDS" ]; then
-            BLAZE_SIG=$(echo "$BLAZE_JSON" | jq -r '.entities[] | select(.type == "minecraft:blaze") | "\(.id) \(.pos[0]) \(.pos[1]) \(.pos[2])"' | sort -n | awk '
-                function report(   i, j, dy, spread, d) {
-                    if (n > 0) {
-                        dy = 0
-                        for (i = 2; i <= n; i++) if (ys[i] != ys[1]) dy = 1
-                        spread = 0
-                        for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
-                            d = sqrt((xs[i]-xs[j])^2 + (ys[i]-ys[j])^2 + (zs[i]-zs[j])^2)
-                            if (d > spread) spread = d
-                        }
-                        printf "%d:y=%d:%s:spread=%.1f ", n, ys[1], (dy ? "mixed-y" : "same-y"), spread
-                    }
-                    n = 0
-                }
-                NF {
-                    if (prev != "" && $1 == prev + 1) { n++; xs[n]=$2; ys[n]=$3; zs[n]=$4 }
-                    else { report(); n=1; xs[1]=$2; ys[1]=$3; zs[1]=$4 }
-                    prev = $1
-                }
-                END { report() }')
+        BLAZE_SIG=$(echo "$BLAZE_POS" | group_signature | sed 's/ $//')
+        # Raw-run instrumentation (attribution, the same instrument as magma):
+        # every consecutive-id blaze run whole, BEFORE the split - its members'
+        # positions, y set, max pairwise spread and sub-groups. The attribution
+        # classifies the largest run against the carried 2-3 bounds: every
+        # sub-group <= 3 reads as merged table groups, one sub-group of 4 as a
+        # non-table source (the blaze tower's mob_spawner spawns 4 at a time).
+        BLAZE_REPORT=$(echo "$BLAZE_POS" | run_report)
+        if [ -n "$BLAZE_REPORT" ]; then
+            echo "window $window sample $sample: blaze raw runs: $(echo "$BLAZE_REPORT" | tr '\n' ' ')"
+            BLAZE_REPORTS_ALL="$BLAZE_REPORTS_ALL$BLAZE_REPORT"$'\n'
+            BLAZE_ATTR=$(blaze_attribution "$BLAZE_REPORT")
+            echo "window $window sample $sample: blaze attribution: $BLAZE_ATTR"
+            BLAZE_ATTRS_ALL="$BLAZE_ATTRS_ALL $BLAZE_ATTR"
         fi
         [ "$BLAZE_N" -gt "$WINDOW_BLAZES" ] && WINDOW_BLAZES=$BLAZE_N
         for r in $BLAZE_RUNS; do
@@ -1212,16 +1207,13 @@ for window in $(seq 1 "$SPAWN_MAX_WINDOWS"); do
             [ "$r" -gt "$WINDOW_MAXRUN" ] && WINDOW_MAXRUN=$r
         done
         # A verified group is a run of >=2 whose members share one y and lie within 12 blocks.
-        for token in $BLAZE_SIG; do
-            run=${token%%:*}
-            case "$token" in *same-y*) ;; *) continue ;; esac
-            spread=${token##*spread=}
-            awk -v s="$spread" 'BEGIN{exit !(s <= 12)}' || continue
-            BLAZE_GROUP_ALL="$BLAZE_GROUP_ALL $run@${token#*:}"
-            [ "$run" -gt "$BLAZE_GROUP_MAX" ] && BLAZE_GROUP_MAX=$run
+        for g in $(verified_groups "$BLAZE_SIG"); do
+            BLAZE_GROUP_ALL="$BLAZE_GROUP_ALL $g"
         done
+        gmax=$(verified_group_max "$BLAZE_SIG")
+        [ "$gmax" -gt "$BLAZE_GROUP_MAX" ] && BLAZE_GROUP_MAX=$gmax
         if [ -n "$BLAZE_IDS" ]; then
-            echo "window $window sample $sample: blaze ids:$BLAZE_IDS pos:$(echo "$BLAZE_JSON" | jq -c '[.entities[] | select(.type == "minecraft:blaze") | .pos]') runs:${BLAZE_RUNS:-none} group-signature:${BLAZE_SIG:-none}"
+            echo "window $window sample $sample: blaze ids:$BLAZE_IDS runs:${BLAZE_RUNS:-none} group-signature:${BLAZE_SIG:-none}"
         fi
         # The magma entry is the one carried count (4) that fits the pin's
         # cluster cap 4 exactly, and the soul sand valley biome holds no magma
@@ -1502,6 +1494,8 @@ else
     echo "wither differential: vanilla-fortress control skipped in this leg; site=$WITHER_DIFF_SITE from the mod sample only (mod max=$WITHER_GROUP_MAX, groups=$WITHER_GROUP_COUNT)"
 fi
 echo "blaze group check: max verified group run=$BLAZE_GROUP_MAX (one y, <=12 blocks; groups:${BLAZE_GROUP_ALL:- none})"
+BLAZE_ATTR_MAX=$(blaze_attribution "$BLAZE_REPORTS_ALL")
+echo "blaze attribution check: $BLAZE_ATTR_MAX (largest raw run over all samples: a sub-group above 3 is a non-table source, every sub-group <=3 on a >3 run is merged 2-3 groups; tokens:${BLAZE_ATTRS_ALL:- none})"
 echo "magma group check: max verified group run=$MAGMA_GROUP_MAX, verified groups=$MAGMA_GROUP_COUNT (groups:${MAGMA_GROUPS_ALL:- none}; one y, <=12 blocks; raw runs:${MAGMA_RUNS_ALL:- none})"
 echo "magma merged-group check: max merged group=$MAGMA_MERGED_MAX (a one-y raw run with spread <=16 reads as one group, capped at the pin's cluster size 4; raw reports:${MAGMA_REPORTS_ALL:- none})"
 echo "cap census over $SPAWN_WINDOWS window(s): max=$CENSUS_MAX non-player entities within $CLEAR_R, $CENSUS_LOW window(s) below 20 (the sample-validity threshold)"
@@ -1542,7 +1536,17 @@ elif [ "$BLAZE_GROUP_MAX" -ge 2 ] && [ "$BLAZE_GROUP_MAX" -le 3 ]; then
 elif [ "$BLAZE_MAXRUN" -ge 2 ] && [ "$BLAZE_MAXRUN" -le 3 ]; then
     echo "BLAZE VERDICT: ambiguous - a consecutive-id blaze run of $BLAZE_MAXRUN appeared but no run passed the group signature (one y, <=12 blocks; signatures printed per sample): it may be unrelated blazes whose ids happen to be adjacent"
 elif [ "$BLAZE_MAXRUN" -gt 3 ]; then
-    echo "BLAZE VERDICT: ambiguous - a consecutive-id blaze run of $BLAZE_MAXRUN exceeds the parsed bounds $BLAZE_DECODED (merged groups or a leftover source; runs:$BLAZE_RUNS_ALL)"
+    case "$BLAZE_ATTR_MAX" in
+        *non-table)
+            echo "BLAZE VERDICT: non-table source - a consecutive-id blaze run of $BLAZE_MAXRUN exceeds the parsed bounds $BLAZE_DECODED and its largest sub-group is 4+, which the carried 2-3 entry can never produce (the blaze tower's mob_spawner spawns 4 at a time and was wiped first): the run is not the carried table's (runs:$BLAZE_RUNS_ALL; attribution:${BLAZE_ATTRS_ALL:- none})"
+            ;;
+        *merged-2-3)
+            echo "BLAZE VERDICT: merged 2-3 groups - a consecutive-id blaze run of $BLAZE_MAXRUN exceeds the parsed bounds $BLAZE_DECODED, but every sub-group is <= 3, so it reads as two or more merged table groups, not a bounds violation (runs:$BLAZE_RUNS_ALL; attribution:${BLAZE_ATTRS_ALL:- none})"
+            ;;
+        *)
+            echo "BLAZE VERDICT: ambiguous - a consecutive-id blaze run of $BLAZE_MAXRUN exceeds the parsed bounds $BLAZE_DECODED (merged groups or a leftover source; runs:$BLAZE_RUNS_ALL)"
+            ;;
+    esac
 elif [ "$VAN_BLAZE_MAXRUN" -ge 2 ]; then
     echo "BLAZE VERDICT: blocked(no-blaze-entry-selection) - the vanilla fortress sampled blaze runs up to $VAN_BLAZE_MAXRUN from its own 2-3 entry, the mod fortress none (max $BLAZE_MAXRUN) over $SPAWN_WINDOWS windows: the carried table is not selected at the sampled positions (piece gating or lookup), not a sampling limit"
 elif [ "$VAN_BLAZE_MAXRUN" -eq 1 ]; then

@@ -166,6 +166,43 @@ merged_group_max() {
         END { print max + 0 }'
 }
 
+# Attribution of the raw blaze runs against the carried entry's parsed bounds
+# (a uniform 2-3): reads run_report lines (as arguments, like merged_group_max;
+# embedded newlines keep each report line its own record) and prints the class
+# of the largest raw run:
+#   raw=<n>:within-2-3   n is 2-3: one table group
+#   raw=<n>:merged-2-3   n > 3 but every sub-group is <= 3: two or more merged
+#                        table groups, not a bounds violation
+#   raw=<n>:non-table    a sub-group exceeds 3: not the carried entry (the
+#                        blaze tower's mob_spawner spawns 4 at a time)
+#   raw=0:none           no run of >= 2
+# Ties at the same raw keep the strongest observation
+# (non-table > merged-2-3 > within-2-3): a 4-run that was ever one sub-group of
+# 4 must not be averaged away by another 4-run that split cleanly.
+# Fixtures with exact values: tools/test_groups.sh.
+blaze_attribution() {
+    printf '%s\n' "$@" | awk '
+        {
+            raw = 0; subs = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^raw=/) raw = substr($i, 5) + 0
+                else if ($i ~ /^subgroups=/) subs = substr($i, 11)
+            }
+            if (raw < 2) next
+            maxsub = 0
+            k = split(subs, parts, "+")
+            for (j = 1; j <= k; j++) { v = parts[j] + 0; if (v > maxsub) maxsub = v }
+            if (raw <= 3) cls = "within-2-3"
+            else if (maxsub <= 3) cls = "merged-2-3"
+            else cls = "non-table"
+            rank = (cls == "non-table") ? 3 : (cls == "merged-2-3") ? 2 : 1
+            if (raw > maxraw || (raw == maxraw && rank > maxrank)) {
+                maxraw = raw; maxrank = rank; maxcls = cls
+            }
+        }
+        END { if (maxraw) print "raw=" maxraw ":" maxcls; else print "raw=0:none" }'
+}
+
 # Verified groups: a sub-group of >= 2 members (the signature already holds
 # one y and <= 12 blocks). Prints one "n:y=<y>" token per group.
 verified_groups() {
