@@ -205,6 +205,57 @@ blaze_attribution() {
         END { if (maxraw) print "raw=" maxraw ":" maxcls; else print "raw=0:none" }'
 }
 
+# Origin re-split of every raw run from its PRINTED positions at a tighter
+# tolerance than the 12-block group signature: takes the tolerance first, then
+# run_report lines (as arguments, like merged_group_max; embedded newlines keep
+# each report line its own record). One token per raw run of >= 2:
+#   raw=<n> y=<y> tol<t>=<sub-group sizes joined by +>:<class>
+# where class is within-2-3 (n is 2-3), merged-2-3 (n > 3 but every sub-group is
+# <= 3: the carried 2-3 entry can only make such pieces, so a 4-run reading 2+2
+# at 6 blocks is two merged table groups) or non-table (a sub-group of 4+: no
+# single carried group can hold 4). A tighter tolerance can only split more,
+# never merge, so a raw=4 that stays one sub-group of 4 at tolerance 6 is not
+# two table groups merged by the 12-block rule.
+# Fixtures with exact values: tools/test_groups.sh.
+resplit_runs() {
+    local tol=$1; shift
+    printf '%s\n' "$@" | awk -v tol="$tol" '
+        {
+            raw = 0; y0 = ""; pos = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^raw=/) raw = substr($i, 5) + 0
+                else if ($i ~ /^y=/ && y0 == "") y0 = substr($i, 3)
+            }
+            if (match($0, /positions=\[[^]]*\]/)) pos = substr($0, RSTART + 11, RLENGTH - 12)
+            if (raw < 2 || pos == "") next
+            n = split(pos, p, " ")
+            sn = 0; subs = ""
+            for (i = 1; i <= n; i++) {
+                split(p[i], c, ",")
+                x = c[1] + 0; y = c[2] + 0; z = c[3] + 0
+                join = 0
+                if (sn > 0 && int(y) == int(sy[1])) {
+                    join = 1
+                    for (j = 1; j <= sn; j++) {
+                        d = sqrt((sx[j]-x)^2 + (sy[j]-y)^2 + (sz[j]-z)^2)
+                        if (d > tol) { join = 0; break }
+                    }
+                }
+                if (!join) {
+                    if (sn > 0) subs = subs (subs == "" ? "" : "+") sn
+                    sn = 0
+                }
+                sn++; sx[sn] = x; sy[sn] = y; sz[sn] = z
+            }
+            if (sn > 0) subs = subs (subs == "" ? "" : "+") sn
+            maxsub = 0
+            k = split(subs, parts, "+")
+            for (j = 1; j <= k; j++) { v = parts[j] + 0; if (v > maxsub) maxsub = v }
+            cls = (maxsub >= 4) ? "non-table" : (raw <= 3) ? "within-2-3" : "merged-2-3"
+            printf "raw=%d y=%d tol%d=%s:%s\n", raw, int(y0), tol, subs, cls
+        }'
+}
+
 # Verified groups: a sub-group of >= 2 members (the signature already holds
 # one y and <= 12 blocks). Prints one "n:y=<y>" token per group.
 verified_groups() {

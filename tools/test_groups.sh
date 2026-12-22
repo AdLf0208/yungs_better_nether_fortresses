@@ -263,7 +263,7 @@ check "resplit: a 4-run 3+1 is still table-consistent" \
     "raw=4 y=79 tol6=3+1:merged-2-3" \
     "$(resplit '100 0 79 0' '101 1 79 0' '102 2 79 0' '103 20 79 0')"
 check "resplit: a run of 2 is reported too" \
-    "raw=2 y=79 tol6=2:merged-2-3" \
+    "raw=2 y=79 tol6=2:within-2-3" \
     "$(resplit '100 0 79 0' '101 1 79 0')"
 check "resplit: empty input" "" "$(printf '' | resplit_runs 6)"
 

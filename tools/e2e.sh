@@ -1135,6 +1135,7 @@ BLAZE_MAXRUN=0
 BLAZE_RUNS_ALL=""
 BLAZE_REPORTS_ALL=""
 BLAZE_ATTRS_ALL=""
+BLAZE_RESPLIT_ALL=""
 MAGMA_MAXRUN=0
 MAGMA_RUNS_ALL=""
 MAGMA_GROUP_MAX=0
@@ -1199,6 +1200,17 @@ for window in $(seq 1 "$SPAWN_MAX_WINDOWS"); do
             BLAZE_ATTR=$(blaze_attribution "$BLAZE_REPORT")
             echo "window $window sample $sample: blaze attribution: $BLAZE_ATTR"
             BLAZE_ATTRS_ALL="$BLAZE_ATTRS_ALL $BLAZE_ATTR"
+            # Origin re-split: the same raw run from its printed positions at
+            # tolerance 6, tighter than the 12-block signature. A 4-run that
+            # reads 2+2 there is two merged table groups; one that stays a
+            # single group of 4 is a non-table source (a carried 2-3 group can
+            # never hold 4). Printed for every raw run, so both readings of a
+            # 4-run are on the record.
+            BLAZE_RESPLIT=$(resplit_runs 6 "$BLAZE_REPORT")
+            if [ -n "$BLAZE_RESPLIT" ]; then
+                echo "window $window sample $sample: blaze tol6 re-split: $(echo "$BLAZE_RESPLIT" | tr '\n' ' ')"
+                BLAZE_RESPLIT_ALL="$BLAZE_RESPLIT_ALL $BLAZE_RESPLIT"
+            fi
         fi
         [ "$BLAZE_N" -gt "$WINDOW_BLAZES" ] && WINDOW_BLAZES=$BLAZE_N
         for r in $BLAZE_RUNS; do
@@ -1495,7 +1507,8 @@ else
 fi
 echo "blaze group check: max verified group run=$BLAZE_GROUP_MAX (one y, <=12 blocks; groups:${BLAZE_GROUP_ALL:- none})"
 BLAZE_ATTR_MAX=$(blaze_attribution "$BLAZE_REPORTS_ALL")
-echo "blaze attribution check: $BLAZE_ATTR_MAX (largest raw run over all samples: a sub-group above 3 is a non-table source, every sub-group <=3 on a >3 run is merged 2-3 groups; tokens:${BLAZE_ATTRS_ALL:- none})"
+echo "blaze attribution check (tolerance 12): $BLAZE_ATTR_MAX (largest raw run over all samples: a sub-group above 3 is a non-table source, every sub-group <=3 on a >3 run is merged 2-3 groups; tokens:${BLAZE_ATTRS_ALL:- none})"
+echo "blaze tol6 re-split check:${BLAZE_RESPLIT_ALL:- none} (every raw run re-split at tolerance 6 from its printed positions: 2+2 = two merged table groups; a single 4 = non-table source)"
 echo "magma group check: max verified group run=$MAGMA_GROUP_MAX, verified groups=$MAGMA_GROUP_COUNT (groups:${MAGMA_GROUPS_ALL:- none}; one y, <=12 blocks; raw runs:${MAGMA_RUNS_ALL:- none})"
 echo "magma merged-group check: max merged group=$MAGMA_MERGED_MAX (a one-y raw run with spread <=16 reads as one group, capped at the pin's cluster size 4; raw reports:${MAGMA_REPORTS_ALL:- none})"
 echo "cap census over $SPAWN_WINDOWS window(s): max=$CENSUS_MAX non-player entities within $CLEAR_R, $CENSUS_LOW window(s) below 20 (the sample-validity threshold)"
