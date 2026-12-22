@@ -1030,50 +1030,48 @@ probe_in_piece() { # x y z
             ;;
     esac
 }
-# Probe a 5x5 grid at each candidate level's spawn y (floor + 1) and keep only
-# levels with at least one in-piece cell: the carried entry is piece-bounded,
-# so a floor outside every piece can never select it. The extent kept per level
-# is the bounding box of its in-piece probes (tools/groups.sh). Levels go down
-# from the player to 88 below (the `ctl entities 96` reach): a level outside
-# every piece simply probes 0 and is skipped, so no block-extent estimate is
-# needed.
-IN_PIECE_SPECS=""
+# Probe every y of each candidate floor's 3-block air space (floor+1..floor+3,
+# not only floor+1): the carried entry is piece-bounded and an in-piece answer
+# holds for one exact y, so the carve keeps exactly the answered cells
+# (tools/groups.sh in_piece_plan): per column the floor goes under the lowest
+# answered level (that level is the spawn position) and it and the block above
+# become air. Levels go down from the player to 88 below (the `ctl entities 96`
+# reach): a level outside every piece simply probes 0 and carves nothing.
+PLAN_FILE=$SCRATCH/inpiece-plan.txt
+: > "$PLAN_FILE"
 PROBE_TOTAL=0
-PROBE_HITS=0
+PROBE_LEVELS=0
+CARVE_FLOORS=0
+CARVE_AIRS=0
 PROBE_LAST=$((PY - 88))
 [ "$PROBE_LAST" -lt 1 ] && PROBE_LAST=1
 if [ "$IN_PIECE_PREDICATE" = 1 ]; then
 for fy in $(seq $((PY - 1)) -4 "$PROBE_LAST"); do
     cells=""
-    hits=0
-    for dx in -16 -8 0 8 16; do
-        for dz in -16 -8 0 8 16; do
-            PROBE_TOTAL=$((PROBE_TOTAL + 1))
-            if probe_in_piece $((PX + dx)) $((fy + 1)) $((PZ + dz)); then
-                cells="$cells$dx $dz 1"$'\n'
-                hits=$((hits + 1))
-            else
-                cells="$cells$dx $dz 0"$'\n'
-            fi
+    for py in $((fy + 1)) $((fy + 2)) $((fy + 3)); do
+        for dx in -16 -8 0 8 16; do
+            for dz in -16 -8 0 8 16; do
+                PROBE_TOTAL=$((PROBE_TOTAL + 1))
+                if probe_in_piece $((PX + dx)) "$py" $((PZ + dz)); then
+                    cells="$cells$py $dx $dz 1"$'\n'
+                else
+                    cells="$cells$py $dx $dz 0"$'\n'
+                fi
+            done
         done
     done
-    extent=$(printf '%s' "$cells" | piece_floor_extent)
-    echo "in-piece probe y=$((fy + 1)): $hits/25 cell(s) in a piece; extent=${extent:-none}"
-    if [ "$hits" -gt 0 ]; then
-        IN_PIECE_SPECS="$IN_PIECE_SPECS $fy:$(echo "$extent" | tr ' ' ':')"
-        PROBE_HITS=$((PROBE_HITS + hits))
-    fi
+    PROBE_LEVELS=$((PROBE_LEVELS + 3))
+    echo "in-piece probe floor fy=$fy: $(printf '%s' "$cells" | in_piece_level_counts | tr '\n' ' ')"
+    plan=$(printf '%s' "$cells" | in_piece_plan)
+    [ -n "$plan" ] && printf '%s\n' "$plan" >> "$PLAN_FILE"
 done
 else
     echo "in-piece probe skipped: the test-only predicate was removed after a failed launch"
 fi
-if [ -z "$IN_PIECE_SPECS" ]; then
-    echo "in-piece probe: no probed level is inside a piece ($PROBE_HITS passes of $PROBE_TOTAL probed, $PROBE_ERRORS unreadable replies); keeping the baseline 4-floor chamber"
-    for fy in $((PY - 1)) $((PY - 5)) $((PY - 9)) $((PY - 13)); do
-        IN_PIECE_SPECS="$IN_PIECE_SPECS $fy:-20:-20:20:20"
-    done
+if [ -s "$PLAN_FILE" ]; then
+    echo "in-piece chamber: $PROBE_PASS of $PROBE_TOTAL probed cell(s) answered in-piece over $PROBE_LEVELS level(s) ($PROBE_ERRORS unreadable replies)"
 else
-    echo "in-piece chamber: $PROBE_HITS of $PROBE_TOTAL probed cell(s) answered in-piece ($PROBE_ERRORS unreadable replies)"
+    echo "in-piece probe: no probed cell is inside a piece ($PROBE_PASS of $PROBE_TOTAL probed over $PROBE_LEVELS level(s), $PROBE_ERRORS unreadable replies); no chamber carved"
 fi
 # A skipped or void probe is not a measurement. Run 50858554662 was green with
 # the probe skipped (its predicate was rejected at launch and removed by the
@@ -1088,12 +1086,25 @@ if [ "$SELFTEST" = 0 ] && [ "$NO_SPAWNS" = 0 ]; then
 fi
 CARVE_AIR=$(ctl command "execute in $DIM run fill $((PX - 20)) $((PY - 14)) $((PZ - 20)) $((PX + 20)) $((PY + 2)) $((PZ + 20)) minecraft:air" | chat)
 echo "fill air $((PX - 20)) $((PY - 14)) $((PZ - 20)) .. $((PX + 20)) $((PY + 2)) $((PZ + 20)) -> $CARVE_AIR"
-for spec in $IN_PIECE_SPECS; do
-    IFS=: read -r fy dx0 dz0 dx1 dz1 <<<"$spec"
-    CARVE_AIR2=$(ctl command "execute in $DIM run fill $((PX + dx0)) $((fy + 1)) $((PZ + dz0)) $((PX + dx1)) $((fy + 3)) $((PZ + dz1)) minecraft:air" | chat)
-    CARVE_FLOOR=$(ctl command "execute in $DIM run fill $((PX + dx0)) $fy $((PZ + dz0)) $((PX + dx1)) $fy $((PZ + dz1)) minecraft:nether_bricks" | chat)
-    echo "fill floor y=$fy x=$((PX + dx0))..$((PX + dx1)) z=$((PZ + dz0))..$((PZ + dz1)) -> $CARVE_FLOOR (air above -> $CARVE_AIR2)"
+# The floors of the plan, one layer per spawn level over the cells' bounding box
+# (extra solid blocks under a cell without air above are harmless).
+for sy in $(awk '$4 == "floor" { print $1 }' "$PLAN_FILE" | sort -n | uniq); do
+    extent=$(awk -v y="$sy" '$4 == "floor" && $1 == y { print $2 " " $3 " 1" }' "$PLAN_FILE" | piece_floor_extent)
+    [ -n "$extent" ] || continue
+    IFS=' ' read -r dx0 dz0 dx1 dz1 <<<"$extent"
+    n=$(awk -v y="$sy" '$4 == "floor" && $1 == y' "$PLAN_FILE" | wc -l)
+    CARVE_FLOOR=$(ctl command "execute in $DIM run fill $((PX + dx0)) $((sy - 1)) $((PZ + dz0)) $((PX + dx1)) $((sy - 1)) $((PZ + dz1)) minecraft:nether_bricks" | chat)
+    CARVE_FLOORS=$((CARVE_FLOORS + n))
+    echo "in-piece floor y=$((sy - 1)) under spawn y=$sy: $n cell(s), x=$((PX + dx0))..$((PX + dx1)) z=$((PZ + dz0))..$((PZ + dz1)) -> $CARVE_FLOOR"
 done
+# The air cells, exactly the ones the predicate answered in-piece (plus the
+# block above each spawn cell: a mob needs both empty).
+while read -r cy dx dz what; do
+    [ "$what" = air ] || continue
+    ctl command "execute in $DIM run fill $((PX + dx)) $cy $((PZ + dz)) $((PX + dx)) $((cy + 1)) $((PZ + dz)) minecraft:air" >/dev/null
+    CARVE_AIRS=$((CARVE_AIRS + 1))
+done < "$PLAN_FILE"
+echo "in-piece carve: $CARVE_FLOORS spawn floor cell(s), $CARVE_AIRS air column(s) at their exact y"
 ctl wait 5 >/dev/null
 RING=$(ctl entities $CLEAR_R | jq -c '[.entities | group_by(.type)[] | {(.[0].type): length}] | add // {}')
 echo "cap ring before clearing (radius $CLEAR_R, the 17x17-chunk local cap area): $RING"

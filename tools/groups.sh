@@ -136,6 +136,51 @@ piece_floor_extent() {
     } END { if (n) print x0, z0, x1, z1 }'
 }
 
+# In-piece carve plan for one candidate floor's 3-block air space: reads
+# "<y> <dx> <dz> 1|0" lines (one per probed cell, any number of levels) and
+# prints "<y> <dx> <dz> air|floor" placements. Per column, the lowest level that
+# answered in-piece is the spawn position: a floor goes under it and it and the
+# block above it become air (a mob needs both empty). Higher in-piece levels of
+# the same column are air too - a spawn attempt only reads its own exact y, so
+# an air cell is never worse - while a column answered only at its top level
+# gets air but no floor: the next floor's block is the only headroom above it.
+# Fixtures with exact values: tools/test_groups.sh.
+in_piece_plan() {
+    awk 'NF >= 4 {
+            key = $2 " " $3
+            if (!(key in seen)) { seen[key] = 1; order[++n] = key }
+            if (!(key in first) || $1 + 0 < first[key]) first[key] = $1 + 0
+            if (!(key in last) || $1 + 0 > last[key]) last[key] = $1 + 0
+            if ($4 == 1) ok[key, $1 + 0] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                key = order[i]
+                split(key, p, " ")
+                s = ""
+                for (y = first[key]; y <= last[key]; y++) if (ok[key, y]) { s = y; break }
+                if (s == "") continue
+                if (s == last[key]) { print s, p[1], p[2], "air"; continue }
+                print s - 1, p[1], p[2], "floor"
+                print s, p[1], p[2], "air"
+                print s + 1, p[1], p[2], "air"
+                for (y = s + 2; y <= last[key]; y++) if (ok[key, y]) print y, p[1], p[2], "air"
+            }
+        }'
+}
+
+# In-piece hits per probed level of one floor: reads the same
+# "<y> <dx> <dz> 1|0" lines and prints "y=<y> hits=<n>" per level in input
+# order, a zero-hit level included (it is the measurement). Fixtures with exact
+# values: tools/test_groups.sh.
+in_piece_level_counts() {
+    awk 'NF >= 4 {
+            if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 }
+            if ($4 == 1) hit[$1]++
+        }
+        END { for (i = 1; i <= n; i++) printf "y=%s hits=%d\n", order[i], hit[order[i]] + 0 }'
+}
+
 # Floor levels of a carved spawn chamber: the same 4-floor chamber every spawn
 # sample has used (one level below the player, then every 4) is always emitted,
 # and every further 4-spaced level is added while its spawn position (floor + 1)

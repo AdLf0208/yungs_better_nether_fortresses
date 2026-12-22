@@ -29,15 +29,18 @@ and the port carries it; no native module, no Rust, no hooks.
 - The mod structure's `spawn_overrides` are carried in the pin's `count` shape
   and the spawner's prepared root carries them. The blaze entry's 2-3 group was
   sampled in the default leg with 0 in the `NO_SPAWNS` leg. The wither entry
-  (count 5, clipped to the pin's cluster cap 4) is now sampled at both sites with
+  (count 5, clipped to the pin's cluster cap 4) is sampled at both sites with
   the same split signature as magma and read through `wither_differential`:
-  `blocked(no-wither-group-sample)` - the mod fortress reached a verified group
-  of 3 and the vanilla-fortress control none (run 50810230267). The magma entry
-  is `blocked(no-magma-group-at-mod-site)`: the vanilla-fortress positive control
-  (the pin's own identical magma 4 entry), sampled with the same signature in an
-  extended in-bounds chamber, produced verified groups of 4 while the mod site
-  reached 3 - the harness can sample the entry, so the gap is the mod site's
-  piece gating or lookup (see `notes.md`).
+  `blocked(no-wither-group-at-mod-site)` - the vanilla-fortress control reached a
+  verified group of 4 while the mod fortress reached 3 (run 50930115224). The
+  magma entry is `blocked(no-magma-group-at-mod-site)`: the in-piece chamber is
+  now proven (a test-only `location_check` predicate - the pin's own
+  `getStructureWithPieceAt` read - answered 107 of 500 probed cells in a piece in
+  run 50930115224), and the carve probes **every y** of each candidate floor's
+  three-block air space: only the cells that answered in-piece at that exact y
+  are carved, the floor goes under the lowest answered level of each column, and
+  the run prints the in-piece cell count per level (see `notes.md`). The vanilla
+  control still samples groups of 4 while the mod site peaks at 2.
 - YUNG's element `condition`s and `modifiers` are not run.
 - The structure's `size` is capped at the pin's bound (20 instead of 46), so the
   fortress is shallower than the mod's.
