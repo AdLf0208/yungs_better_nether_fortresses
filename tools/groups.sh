@@ -147,10 +147,11 @@ run_report() {
 # pin's own walk can exceed the 12-block split rule without being two groups -
 # and its size is capped at the pin's max_cluster_size 4
 # (spawn_selection.rs). Mixed-y runs and spreads above the tolerance never
-# merge: they keep the split reading. Prints the largest merged group (0 when
-# none). Fixtures with exact values: tools/test_groups.sh.
+# merge: they keep the split reading. Takes run_report lines as arguments
+# (like verified_groups), prints the largest merged group (0 when none).
+# Fixtures with exact values: tools/test_groups.sh.
 merged_group_max() {
-    awk -v tol=16 -v cap=4 '
+    printf '%s\n' "$@" | awk -v tol=16 -v cap=4 '
         {
             raw = 0; same = 0; spread = -1
             for (i = 1; i <= NF; i++) {

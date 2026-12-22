@@ -187,7 +187,8 @@ check "raw report: empty input" "" "$(printf '' | run_report)"
 # (its size capped at the pin's max_cluster_size 4, spawn_selection.rs) when
 # the max pairwise spread is at most 16 - the tolerance covering the pin's own
 # placement walk. A mixed-y run, or a one-y spread above 16, never merges.
-merged() { printf '%s\n' "$@" | run_report | merged_group_max; }
+# It takes the report lines as arguments (the same form e2e.sh calls it with).
+merged() { merged_group_max "$(printf '%s\n' "$@" | run_report)"; }
 check "merged group: one-y spread 14.1 is one group of 4" "4" \
     "$(merged '100 0 79 0' '101 4 79 0' '102 8 79 0' '103 10 79 10')"
 check "merged group: one-y spread exactly 16 still merges" "4" \
@@ -200,7 +201,7 @@ check "merged group: a long one-y run is capped at 4" "4" \
     "$(merged '100 0 79 0' '101 2 79 0' '102 4 79 0' '103 6 79 0' '104 8 79 0' '105 10 79 0')"
 check "merged group: a one-y pair with spread 13 reads 2" "2" \
     "$(merged '100 0 79 0' '101 5 79 12')"
-check "merged group: empty input" "0" "$(printf '' | merged_group_max)"
+check "merged group: empty input" "0" "$(merged_group_max)"
 
 # The carved chamber's floor levels: the same 4-floor chamber (one level below
 # the player, then every 4) is always carved, and every further 4-spaced level
