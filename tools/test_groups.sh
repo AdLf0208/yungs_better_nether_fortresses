@@ -203,6 +203,36 @@ check "merged group: a one-y pair with spread 13 reads 2" "2" \
     "$(merged '100 0 79 0' '101 5 79 12')"
 check "merged group: empty input" "0" "$(merged_group_max)"
 
+# The blaze raw-run attribution: the class of the largest consecutive-id blaze
+# run against the carried entry's parsed bounds (uniform 2-3). A run of 4 whose
+# every sub-group is <= 3 is two or more merged table groups; one sub-group of 4
+# is not the carried entry (the blaze tower's spawner spawns 4 at a time).
+# Exact expected values:
+attr() { blaze_attribution "$(printf '%s\n' "$@" | run_report)"; }
+check "blaze attribution: one 2-run is within" "raw=2:within-2-3" \
+    "$(attr '100 0 79 0' '101 1 79 0')"
+check "blaze attribution: one 3-run is within" "raw=3:within-2-3" \
+    "$(attr '100 0 79 0' '101 1 79 0' '102 2 79 0')"
+check "blaze attribution: a 4-run of one sub-group is non-table" "raw=4:non-table" \
+    "$(attr '100 0 79 0' '101 2 79 0' '102 4 79 0' '103 6 79 0')"
+check "blaze attribution: a 4-run split 2+2 is merged" "raw=4:merged-2-3" \
+    "$(attr '100 0 79 0' '101 2 79 0' '102 16 79 0' '103 18 79 0')"
+check "blaze attribution: a 6-run split 3+3 is merged" "raw=6:merged-2-3" \
+    "$(attr '100 0 79 0' '101 1 79 0' '102 2 79 0' '103 20 79 0' '104 21 79 0' '105 22 79 0')"
+check "blaze attribution: a 5-run with a 4 sub-group is non-table" "raw=5:non-table" \
+    "$(attr '100 0 79 0' '101 1 79 0' '102 2 79 0' '103 3 79 0' '104 30 79 0')"
+check "blaze attribution: a mixed-y 4-run split 2+2 is merged" "raw=4:merged-2-3" \
+    "$(attr '100 0 70 0' '101 2 70 0' '102 0 72 0' '103 2 72 0')"
+check "blaze attribution: the largest run wins over a small one" "raw=4:non-table" \
+    "$(blaze_attribution "raw=2 y=79 same-y yset=79 spread=1.0 subgroups=2:y=79:same-y:spread=1.0 positions=[0,79,0 1,79,0]" \
+        "raw=4 y=79 same-y yset=79 spread=6.0 subgroups=4:y=79:same-y:spread=6.0 positions=[0,79,0 2,79,0 4,79,0 6,79,0]")"
+check "blaze attribution: a 4-run tie keeps the non-table reading" "raw=4:non-table" \
+    "$(blaze_attribution "raw=4 y=79 same-y yset=79 spread=18.0 subgroups=2:y=79:same-y:spread=2.0+2:y=79:same-y:spread=2.0 positions=[0,79,0 2,79,0 16,79,0 18,79,0]" \
+        "raw=4 y=79 same-y yset=79 spread=6.0 subgroups=4:y=79:same-y:spread=6.0 positions=[0,79,0 2,79,0 4,79,0 6,79,0]")"
+check "blaze attribution: empty input" "raw=0:none" "$(blaze_attribution)"
+check "blaze attribution: a single entity is no run" "raw=0:none" \
+    "$(attr '500 3 69 7')"
+
 # The carved chamber's floor levels: the same 4-floor chamber (one level below
 # the player, then every 4) is always carved, and every further 4-spaced level
 # is added while it stays inside the measured in-bounds extent (the lowest
