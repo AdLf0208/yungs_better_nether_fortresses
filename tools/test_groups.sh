@@ -134,6 +134,39 @@ check "piece extent: opposite corners span the grid" "-16 -16 16 16" \
 check "piece extent: malformed lines are ignored" "8 8 8 8" \
     "$(extent '8 8 1' 'bad line' '1 2')"
 
+# The in-piece carve plan for one candidate floor's 3-block air space: per
+# column, the floor goes under the lowest probed level that answered in-piece
+# (that exact level is the spawn position) and the block above it becomes air
+# (the mob needs both); higher in-piece levels of the column are air too, and a
+# column answered only at its top level gets air but no floor (the next floor's
+# block is its headroom). Exact expected lines:
+plan() { printf '%s\n' "$@" | in_piece_plan | tr '\n' '|' | sed 's/|$//'; }
+check "in-piece plan: all three levels in one column" \
+    "79 0 0 floor|80 0 0 air|81 0 0 air|82 0 0 air" \
+    "$(plan '80 0 0 1' '81 0 0 1' '82 0 0 1')"
+check "in-piece plan: middle level only puts the floor under it" \
+    "80 0 0 floor|81 0 0 air|82 0 0 air" \
+    "$(plan '80 0 0 0' '81 0 0 1' '82 0 0 0')"
+check "in-piece plan: top level only is air without a floor" \
+    "82 0 0 air" \
+    "$(plan '80 0 0 0' '81 0 0 0' '82 0 0 1')"
+check "in-piece plan: no in-piece cell carves nothing" "" \
+    "$(plan '80 0 0 0' '81 0 0 0' '82 0 0 0')"
+check "in-piece plan: two columns are planned independently" \
+    "79 0 0 floor|80 0 0 air|81 0 0 air|80 8 0 floor|81 8 0 air|82 8 0 air" \
+    "$(plan '80 0 0 1' '80 8 0 0' '81 0 0 0' '81 8 0 1' '82 0 0 0' '82 8 0 0')"
+check "in-piece plan: malformed lines are ignored" \
+    "79 0 0 floor|80 0 0 air|81 0 0 air" \
+    "$(plan 'bad line' '80 0 0 1' '81 0 0 0' '82 0 0 0')"
+
+# The per-level in-piece counts of one floor's probe: one "y=<y> hits=<n>"
+# token per probed level, in input order, a zero-hit level included (it is the
+# measurement). Exact expected values:
+counts() { printf '%s\n' "$@" | in_piece_level_counts | tr '\n' '|' | sed 's/|$//'; }
+check "in-piece level counts: hits per level in input order" \
+    "y=80 hits=2|y=81 hits=0|y=82 hits=2" \
+    "$(counts '80 0 0 1' '80 8 0 1' '81 0 0 0' '81 8 0 0' '82 0 0 1' '82 8 0 1')"
+
 # The carved chamber's floor levels: the same 4-floor chamber (one level below
 # the player, then every 4) is always carved, and every further 4-spaced level
 # is added while it stays inside the measured in-bounds extent (the lowest
